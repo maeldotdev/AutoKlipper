@@ -1,6 +1,6 @@
 import type { CaptionSegment, CaptionStyle, Clip, Job, LiveStream, Project, Sfx } from '@/types'
 
-export type ClipPatch = Partial<Pick<Clip, 'title' | 'startSec' | 'endSec' | 'aspect' | 'target' | 'captions' | 'exportStatus' | 'cropX' | 'zoom' | 'track' | 'split' | 'hook' | 'cuts' | 'layout' | 'filters' | 'post' | 'sfx'>>
+export type ClipPatch = Partial<Pick<Clip, 'title' | 'startSec' | 'endSec' | 'aspect' | 'target' | 'captions' | 'exportStatus' | 'cropX' | 'zoom' | 'track' | 'split' | 'hook' | 'cuts' | 'layout' | 'filters' | 'post' | 'sfx' | 'outro'>>
 
 export interface SoundService {
   /** File names in the user's Sounds folder. */
@@ -176,6 +176,8 @@ export interface AnalyzeRequest {
   concurrency: number
   /** Keep the project's clips and add ones from other moments. */
   more: boolean
+  /** Make each moment into a Part 1 and a Part 2. */
+  parts: boolean
 }
 export interface TranscriptDoc {
   language: string
@@ -198,6 +200,10 @@ export interface AiService {
   trackFaces(clipId: string): Promise<[number, number][]>
   /** A first guess at the camera overlay: x, y, width, height. */
   guessCamera(clipId: string): Promise<[number, number, number, number]>
+  /** Where Part 1 could end and Part 2 start, in source seconds. */
+  findCliffhanger(clipId: string): Promise<{ cut: number; resume: number }>
+  /** Adds Part 1 and Part 2 as new clips; the original stays. */
+  makeParts(clipId: string, cut: number, resume: number): Promise<Clip[]>
   findCuts(clipId: string): Promise<{ cuts: [number, number][]; pauses: number; fillers: number; seconds: number }>
   /** A cached frame for a card, or null when the video is not on this PC. */
   thumbnail(projectId: string, clipId?: string): Promise<string | null>

@@ -33,6 +33,8 @@ export interface GenerateOpts {
   minLen: number
   maxLen: number
   moments?: string[]
+  /** Make each moment into a Part 1 and a Part 2. */
+  parts?: boolean
 }
 
 export interface ExportOpts {
@@ -67,6 +69,8 @@ interface LibraryStore {
   setCredit: (projectId: string, name: string) => Promise<void>
   /** Cut one clip in two at `atSec` (seconds in the source). Returns the new clip's id. */
   splitClip: (id: string, atSec: number) => string | null
+  /** Add a Part 1 and a Part 2 of one clip. `cut` and `resume` are source seconds. */
+  makeParts: (id: string, cut: number, resume: number) => Promise<void>
   runSimulated: (run: NewRun) => string
   retryJob: (id: string) => void
   clearHistory: () => void
@@ -119,7 +123,7 @@ function analyzeRequest(projectId: string, gen: GenerateOpts, more = false) {
   return api.ai.analyze({
     projectId, more,
     options: { minLen: gen.minLen, maxLen: gen.maxLen, count: gen.count, moments: gen.moments ?? [], sensitivity: s.sensitivity },
-    aspect: gen.aspect, target: gen.target, captions: gen.withCaptions, model: s.model, language: s.language,
+    aspect: gen.aspect, target: gen.target, captions: gen.withCaptions, parts: !!gen.parts, model: s.model, language: s.language,
     speakers: s.speakerDetection, ollamaModel: s.ollamaEnabled && s.ollamaModel ? s.ollamaModel : null, concurrency: s.concurrency,
   })
 }
@@ -149,7 +153,7 @@ function persist(p: Promise<unknown>, what: string) {
   })
 }
 
-const PATCH_KEYS = ['title', 'startSec', 'endSec', 'aspect', 'target', 'captions', 'exportStatus', 'cropX', 'zoom', 'track', 'split', 'hook', 'cuts', 'layout', 'filters', 'post', 'sfx'] as const
+const PATCH_KEYS = ['title', 'startSec', 'endSec', 'aspect', 'target', 'captions', 'exportStatus', 'cropX', 'zoom', 'track', 'split', 'hook', 'cuts', 'layout', 'filters', 'post', 'sfx', 'outro'] as const
 const toPatch = (c: Partial<Clip>): ClipPatch =>
   Object.fromEntries(PATCH_KEYS.filter((k) => c[k] !== undefined).map((k) => [k, c[k]])) as ClipPatch
 
@@ -237,6 +241,15 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
     set((s) => ({ clips: [second, ...s.clips], projects: s.projects.map((p) => (p.id === c.projectId ? { ...p, clipCount: p.clipCount + 1 } : p)) }))
     persist(api.library.createClips([second]), 'split clip')
     return second.id
+  },
+
+  makeParts: async (id, cut, resume) => {
+    const made = await api.ai.makeParts(id, cut, resume)
+    set((s) => ({
+      // The backend lists Part 2 first; show Part 1 first, as after a reload.
+      clips: [...made.slice().reverse(), ...s.clips],
+      projects: s.projects.map((p) => (p.id === made[0].projectId ? { ...p, clipCount: p.clipCount + made.length } : p)),
+    }))
   },
 
   runSimulated: ({ title, kind, source, seconds = 6, onDone }) => {
@@ -458,7 +471,7 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
 
 /** Pictures for every emoji these clips could show: their hook titles and their videos' words. */
 export async function clipEmojis(clips: Clip[]) {
-  const texts = clips.map((c) => c.hook ?? '')
+  const texts = clips.flatMap((c) => [c.hook ?? '', c.outro ?? ''])
   for (const projectId of new Set(clips.map((c) => c.projectId))) {
     const doc = await api.ai.getTranscript(projectId)
     for (const segment of doc?.segments ?? []) for (const word of segment.words) texts.push(word.text)

@@ -58,6 +58,8 @@ export interface Clip {
   post?: string | null
   /** Sound effects from the user's Sounds folder. */
   sfx?: Sfx[] | null
+  /** A line over the last seconds, such as "Follow for part 2". */
+  outro?: string | null
 }
 
 /** One sound effect: file name, start in source seconds, volume 0..1. */

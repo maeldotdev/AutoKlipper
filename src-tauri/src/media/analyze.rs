@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::ffmpeg::Tools;
 use super::process::{self, Outcome, Running};
-use crate::ai::{audio, highlights, ollama, transcript};
+use crate::ai::{audio, cliffhanger, highlights, ollama, transcript};
 use crate::db::models::Clip;
 
 pub struct Analyze {
@@ -25,6 +25,8 @@ pub struct Analyze {
     pub temp: PathBuf,
     /// "More clips": the project's clips stay, and a failure leaves it ready.
     pub keep: bool,
+    /// Make each moment into a Part 1 and a Part 2.
+    pub parts: bool,
     /// (language, segments, duration) saved by an earlier run, so the audio is not transcribed again.
     pub transcript: Option<(String, Vec<transcript::Segment>, f64)>,
 }
@@ -163,7 +165,7 @@ pub fn run(a: &Analyze, stem: &str, running: &Running, mut progress: impl FnMut(
     }
 
     let now = chrono::Utc::now().to_rfc3339();
-    let clips = found
+    let clips: Vec<Clip> = found
         .into_iter()
         .enumerate()
         .map(|(i, h)| Clip {
@@ -180,9 +182,24 @@ pub fn run(a: &Analyze, stem: &str, running: &Running, mut progress: impl FnMut(
             hue: (a.hue + i as i64 * 17) % 360,
             created_at: now.clone(),
             export_path: None,
-            reason: Some(h.reason), crop_x: 50.0, zoom: 1.0, track: None, split: None, hook: None, cuts: None, layout: None, filters: None, post: None, sfx: None,
+            reason: Some(h.reason), crop_x: 50.0, zoom: 1.0, track: None, split: None, hook: None, cuts: None, layout: None, filters: None, post: None, sfx: None, outro: None,
         })
         .collect();
+    // Moments too short for two parts stay whole.
+    let clips = if a.parts {
+        clips
+            .into_iter()
+            .flat_map(|c: Clip| match cliffhanger::find(&segments, c.start_sec, c.end_sec) {
+                Some(at) => {
+                    let [one, two] = cliffhanger::parts(&c, at, &c.created_at);
+                    vec![two, one]
+                }
+                None => vec![c],
+            })
+            .collect()
+    } else {
+        clips
+    };
     progress(99.0);
     Ok(Analysis { segments, language, duration, clips, warnings })
 }
@@ -243,6 +260,7 @@ mod tests {
             ollama_model: None,
             temp: dir.clone(),
             keep: false,
+            parts: false,
             transcript: None,
         };
         let mut last = 0.0;

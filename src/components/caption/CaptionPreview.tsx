@@ -235,7 +235,7 @@ export function Frame({
 
 /** Full preview: backdrop (loaded video or placeholder) + live caption layer. */
 export function PreviewStage({
-  aspect, segments, style, videoSrc, videoRef, cropX = 50, zoom = 1, track, trackOffset = 0, split, onFrame, hook, hue = 222, onWordClick, staticTime, layout, onLayout, filters,
+  aspect, segments, style, videoSrc, videoRef, cropX = 50, zoom = 1, track, trackOffset = 0, split, onFrame, hook, outro, hue = 222, onWordClick, staticTime, layout, onLayout, filters,
 }: {
   aspect: AspectRatio
   segments: CaptionSegment[]
@@ -253,6 +253,8 @@ export function PreviewStage({
   onFrame?: (c: FrameChange) => void
   /** Headline across the top, as the export draws it. */
   hook?: string | null
+  /** The closing line, only while the clip is ending. */
+  outro?: string | null
   hue?: number
   onWordClick?: (segId: string, wordId: string) => void
   staticTime?: number
@@ -306,6 +308,9 @@ export function PreviewStage({
         >
           <p className="break-words text-center font-bold leading-tight text-white [paint-order:stroke_fill]" style={{ fontSize: `${4.3 * (layout?.hook?.scale ?? 1)}cqh`, WebkitTextStroke: `${0.8 * (layout?.hook?.scale ?? 1)}cqh black` }}>{hook.trim()}</p>
         </Movable>
+      ) : null}
+      {outro?.trim() ? (
+        <p className="pointer-events-none absolute left-[4%] top-[20%] w-[92%] break-words text-center font-bold leading-tight text-white [paint-order:stroke_fill]" style={{ fontSize: '4.3cqh', WebkitTextStroke: '0.8cqh black' }}>{outro.trim()}</p>
       ) : null}
     </Frame>
   )

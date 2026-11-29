@@ -93,6 +93,10 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE clips ADD COLUMN sfx TEXT;
     ",
+    // v9: the line shown at the end of a clip.
+    "
+    ALTER TABLE clips ADD COLUMN outro TEXT;
+    ",
 ];
 
 pub fn schema_version(c: &Connection) -> AppResult<u32> {

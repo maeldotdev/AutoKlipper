@@ -90,6 +90,7 @@ export function AutoClipper() {
   const [target, setTarget] = useState<TargetPlatform>('tiktok')
   const [aspect, setAspect] = useState<AspectRatio>('9:16')
   const [captions, setCaptions] = useState(true)
+  const [parts, setParts] = useState(false)
   const [jobId, setJobId] = useState<string | null>(null)
   const [projectId, setProjectId] = useState<string | null>(null)
 
@@ -234,7 +235,7 @@ export function AutoClipper() {
     if (!IS_MOCK_BACKEND && linkInfo && !native) {
       const id = await startLinkImport({
         url: linkInfo.url, title: linkInfo.title, platform: linkInfo.connectorId as PlatformId, duration: linkInfo.durationSec ?? 0, maxHeight, uploader: linkInfo.uploader,
-        gen: { count, aspect, target, withCaptions: captions, minLen: range[0], maxLen: range[1], moments },
+        gen: { count, aspect, target, withCaptions: captions, minLen: range[0], maxLen: range[1], moments, parts },
       })
       if (id) {
         setJobId(id)
@@ -246,7 +247,7 @@ export function AutoClipper() {
     if (useAnalysis && native) {
       const r = await startFileAnalysis({
         path: native.path, title: fileNameOf(native.path), duration: native.info.durationSec, sizeBytes: native.info.sizeBytes,
-        gen: { count, aspect, target, withCaptions: captions, minLen: range[0], maxLen: range[1], moments },
+        gen: { count, aspect, target, withCaptions: captions, minLen: range[0], maxLen: range[1], moments, parts },
       })
       if (r) {
         setJobId(r.jobId)
@@ -376,6 +377,13 @@ export function AutoClipper() {
               </div>
               {moments.length === 0 ? <p className="text-meta text-warn">With nothing selected, all moment types are considered.</p> : null}
             </Setting>
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-body font-medium">Cliffhanger parts</p>
+                <p className="text-meta text-t3">{IS_MOCK_BACKEND || ready ? 'Each moment becomes a Part 1 and a Part 2. Short ones stay whole.' : 'Needs local AI to be set up.'}</p>
+              </div>
+              <Switch label="Cliffhanger parts" checked={parts} onChange={setParts} disabled={!IS_MOCK_BACKEND && !ready} />
+            </div>
             <Setting label="Detection sensitivity" value={`${sens}%`}>
               <Slider label="Detection sensitivity" min={10} max={100} step={5} value={[sens]} onChange={([v]) => setSettings({ sensitivity: v })} />
               <p className="text-meta text-t3">Higher finds more candidates and keeps weaker ones.</p>

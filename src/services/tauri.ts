@@ -48,6 +48,8 @@ export const tauriAi: AiService = {
   trackFaces: (clipId) => invoke<[number, number][]>('track_faces', { clipId }),
   guessCamera: (clipId) => invoke<[number, number, number, number]>('guess_camera', { clipId }),
   findCuts: (clipId) => invoke('find_cuts', { clipId }),
+  findCliffhanger: (clipId) => invoke('find_cliffhanger', { clipId }),
+  makeParts: (clipId, cut, resume) => invoke('make_parts', { clipId, cut, resume }),
   thumbnail: (projectId, clipId) => invoke<string | null>('thumbnail', { projectId, clipId: clipId ?? null }),
 }
 

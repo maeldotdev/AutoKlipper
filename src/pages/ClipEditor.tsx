@@ -214,15 +214,50 @@ function Editor({ clipId, projectDuration }: { clipId: string; projectDuration: 
   useSpaceToggle()
 
   const doExport = () => {
-    updateClip(clip.id, { cropX, zoom, hook: hook.trim(), layout, filters, ...(split ? { split } : {}) })
+    updateClip(clip.id, { cropX, zoom, hook: hook.trim(), outro: outro.trim(), layout, filters, ...(split ? { split } : {}) })
     exportClips([clip.id], { resolution: Number(quality), fps: Number(fps), burnCaptions: burn && real && captionsOn, writeSrt: srt && real && captionsOn })
     if (IS_MOCK_BACKEND) toast({ kind: 'info', title: 'Simulated export started', body: 'No file is written in the browser preview.' })
+  }
+
+  const [outro, setOutro] = useState(clip.outro ?? '')
+  // The closing line shows over the last 2.5 seconds, as the export draws it.
+  const ending = usePlayhead((s) => s.time >= s.duration - 2.5)
+  const makeParts = useLibrary((s) => s.makeParts)
+  const [cliff, setCliff] = useState<{ cut: number; resume: number } | null>(null)
+  const [cliffBusy, setCliffBusy] = useState(false)
+  const findCliff = async () => {
+    setCliffBusy(true)
+    try {
+      const found = await api.ai.findCliffhanger(clip.id)
+      setCliff(found)
+      usePlayhead.getState().seek(found.cut - clip.startSec)
+    } catch (e) {
+      toast({ kind: 'warning', title: 'Two parts', body: String(e) })
+    } finally {
+      setCliffBusy(false)
+    }
+  }
+  const createParts = async () => {
+    if (!cliff) return
+    // Part 1 ends where the playhead is now; Part 2 starts the same few seconds earlier.
+    const cut = Math.round((clip.startSec + usePlayhead.getState().time) * 10) / 10
+    const resume = Math.max(clip.startSec, +(cut - (cliff.cut - cliff.resume)).toFixed(1))
+    setCliffBusy(true)
+    try {
+      await makeParts(clip.id, cut, resume)
+      setCliff(null)
+      toast({ kind: 'success', title: 'Part 1 and Part 2 are ready', body: 'Two new clips in My Clips. This clip is unchanged.' })
+    } catch (e) {
+      toast({ kind: 'warning', title: 'Two parts', body: String(e) })
+    } finally {
+      setCliffBusy(false)
+    }
   }
 
   const [saving, setSaving] = useState(false)
   const saveThumbnail = async () => {
     const at = usePlayhead.getState().time
-    const edits = { cropX, zoom, hook: hook.trim(), layout, filters, ...(split ? { split } : {}) }
+    const edits = { cropX, zoom, hook: hook.trim(), outro: outro.trim(), layout, filters, ...(split ? { split } : {}) }
     setSaving(true)
     try {
       updateClip(clip.id, edits)
@@ -338,7 +373,7 @@ function Editor({ clipId, projectDuration }: { clipId: string; projectDuration: 
         <div className="flex min-h-0 flex-col gap-3">
           <section className="panel flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Preview">
             <div className="min-h-0 flex-1 bg-app/60 p-4">
-              <PreviewStage aspect={clip.aspect} segments={captionsOn ? segments : []} style={style} videoSrc={video?.src} videoRef={videoRef} cropX={cropX} zoom={zoom} split={split} hook={hook} layout={layout} onLayout={setLayout} filters={filters} onFrame={(c) => { if (c.split) setSplit(c.split); if (c.cropX !== undefined) setCropX(c.cropX) }} track={clip.track} trackOffset={clip.startSec} hue={clip.hue} onWordClick={(segId, wordId) => { setSelected({ segId, wordId }); setTab('captions') }} />
+              <PreviewStage aspect={clip.aspect} segments={captionsOn ? segments : []} style={style} videoSrc={video?.src} videoRef={videoRef} cropX={cropX} zoom={zoom} split={split} hook={hook} outro={ending ? outro : ''} layout={layout} onLayout={setLayout} filters={filters} onFrame={(c) => { if (c.split) setSplit(c.split); if (c.cropX !== undefined) setCropX(c.cropX) }} track={clip.track} trackOffset={clip.startSec} hue={clip.hue} onWordClick={(segId, wordId) => { setSelected({ segId, wordId }); setTab('captions') }} />
             </div>
             <div className="shrink-0 border-t border-line px-4 py-3"><Transport /></div>
           </section>
@@ -387,6 +422,35 @@ function Editor({ clipId, projectDuration }: { clipId: string; projectDuration: 
                       <EmojiButton label="Add an emoji to the title" onPick={(e) => { const next = `${hook} ${e}`; if (next.length > 120) return; setHook(next); updateClip(clip.id, { hook: next }) }} />
                     </div>
                   ) : <p className="text-meta text-t3">A headline at the top of the video.</p>}
+                </div>
+                <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-body font-medium">Text at the end</span>
+                    <Switch label="Text at the end" checked={!!outro} onChange={(on) => { const next = on ? 'Follow for more' : ''; setOutro(next); updateClip(clip.id, { outro: next }) }} />
+                  </div>
+                  {outro ? (
+                    <div className="flex gap-1">
+                      <Input aria-label="Text at the end of the clip" maxLength={60} value={outro} onChange={(e) => setOutro(e.target.value)} onBlur={() => updateClip(clip.id, { outro: outro.trim() })} className="min-w-0 flex-1" />
+                      <EmojiButton label="Add an emoji to the text at the end" onPick={(e) => { const next = `${outro} ${e}`; if (next.length > 60) return; setOutro(next); updateClip(clip.id, { outro: next }) }} />
+                    </div>
+                  ) : <p className="text-meta text-t3">A line over the last seconds of the video.</p>}
+                </div>
+                <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
+                  <p className="text-body font-medium">Cliffhanger in two parts</p>
+                  {cliff ? (
+                    <>
+                      <p className="text-meta text-t3">The playhead is where Part 1 could end. Move it to change that, then create the parts.</p>
+                      <div className="flex gap-2">
+                        <Button variant="primary" loading={cliffBusy} onClick={() => void createParts()}>Create the parts</Button>
+                        <Button variant="ghost" onClick={() => setCliff(null)}>Cancel</Button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-meta text-t3">Part 1 stops before the payoff. Part 2 finishes it. This clip stays as it is.</p>
+                      <Button loading={cliffBusy} disabled={IS_MOCK_BACKEND || !real} onClick={() => void findCliff()}>Make 2 parts</Button>
+                    </>
+                  )}
                 </div>
                 <div className="flex flex-col gap-3 border-b border-line px-4 py-3">
                   <p className="text-body font-medium">Text on the video</p>

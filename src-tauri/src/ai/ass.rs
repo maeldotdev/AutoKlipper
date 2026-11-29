@@ -237,6 +237,19 @@ pub fn add_hook(ass: &mut String, hook: &str, place: Option<TextPlace>, width: u
     ass.push('\n');
 }
 
+/// A closing line over the last seconds of the clip, under the hook title.
+pub fn add_outro(ass: &mut String, outro: &str, width: u32, height: u32, duration: f64) {
+    let h = height as f64;
+    let tags = format!(
+        "{{\\an8\\pos({:.0},{:.0})\\fnSegoe UI\\b1\\fs{:.0}\\fsp0\\1c&HFFFFFF&\\3c&H000000&\\bord{:.1}\\shad0}}",
+        width as f64 / 2.0, h * 0.2, h * 0.043, h * 0.004
+    );
+    ass.push_str(&dialogue((duration - OUTRO_SECONDS).max(0.0), duration, format!("{tags}{}", escape(outro.trim()))));
+    ass.push('\n');
+}
+
+pub const OUTRO_SECONDS: f64 = 2.5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,6 +279,14 @@ mod tests {
         assert_eq!(e.len(), 1);
         assert!(e[0].starts_with("Dialogue: 0,0:00:00.00,0:00:12.50,") && e[0].ends_with("(/b0)Watch this"), "{}", e[0]);
         assert!(e[0].contains("\\an8\\pos(360,90)"), "{}", e[0]);
+    }
+
+    #[test]
+    fn the_closing_line_covers_only_the_last_seconds() {
+        let mut out = build(&[], &style(|_| {}), 720, 1280);
+        add_outro(&mut out, "Follow for part 2", 720, 1280, 12.0);
+        assert!(events(&out)[0].starts_with("Dialogue: 0,0:00:09.50,0:00:12.00,"), "{out}");
+        assert!(events(&out)[0].ends_with("Follow for part 2"));
     }
 
     #[test]

@@ -123,6 +123,9 @@ pub struct AnalyzeRequest {
     /// Add clips to a project that already has some, without repeating their moments.
     #[serde(default)]
     pub more: bool,
+    /// Make each moment into a Part 1 and a Part 2.
+    #[serde(default)]
+    pub parts: bool,
 }
 
 /// Transcribe a project's video, pick highlights and create the clips.
@@ -163,7 +166,7 @@ pub fn analyze_project(app: AppHandle, state: State<'_, AppState>, request: Anal
     crate::db::models::Clip {
         id: "check".into(), project_id: project.id.clone(), title: "check".into(), start_sec: 0.0, end_sec: 1.0,
         aspect: request.aspect.clone(), target: request.target.clone(), captions: "none".into(), export_status: "not-exported".into(),
-        score: 0, hue: 0, created_at: String::new(), export_path: None, reason: None, crop_x: 50.0, zoom: 1.0, track: None, split: None, hook: None, cuts: None, layout: None, filters: None, post: None, sfx: None,
+        score: 0, hue: 0, created_at: String::new(), export_path: None, reason: None, crop_x: 50.0, zoom: 1.0, track: None, split: None, hook: None, cuts: None, layout: None, filters: None, post: None, sfx: None, outro: None,
     }
     .validate()?;
 
@@ -181,6 +184,7 @@ pub fn analyze_project(app: AppHandle, state: State<'_, AppState>, request: Anal
         hue: project.hue + taken.len() as i64 * 17,
         options: highlights::Options { taken, ..request.options },
         keep: request.more,
+        parts: request.parts,
         transcript: saved,
         aspect: request.aspect,
         target: request.target,

@@ -77,6 +77,8 @@ pub fn run() {
             media_commands::probe_media,
             media_commands::thumbnail,
             media_commands::find_cuts,
+            media_commands::find_cliffhanger,
+            media_commands::make_parts,
             media_commands::export_clips,
             media_commands::save_thumbnail,
             media_commands::cancel_job,

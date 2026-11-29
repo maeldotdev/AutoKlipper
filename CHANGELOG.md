@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Cliffhanger parts: turn a clip into Part 1, which stops before the payoff, and Part 2. Use Make 2 parts in the editor, or switch it on in Auto Clipper. The cut is a guess from the words, so check it.
+- Text at the end: a line over the last seconds of a clip, such as "Follow for part 2".
+
 ## 0.7.0
 - Emojis in captions and hook titles now export in full colour, with an emoji button in the editor. An emoji does not bounce or fade with its word. Country flags are not available on Windows.
 - Save thumbnail: the clip editor can save the paused moment as a JPG, with the hook title and without captions.

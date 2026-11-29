@@ -134,6 +134,9 @@ pub struct Clip {
     /// Sound effects from the user's Sounds folder.
     #[serde(default)]
     pub sfx: Option<Vec<Sfx>>,
+    /// A line shown over the last seconds, such as "Follow for part 2".
+    #[serde(default)]
+    pub outro: Option<String>,
 }
 
 /// One sound effect: its file name, when it starts (source seconds) and how loud, 0..1.
@@ -240,6 +243,9 @@ impl Clip {
         if self.hook.as_ref().is_some_and(|h| h.chars().count() > 120) {
             return invalid("The hook title is limited to 120 characters");
         }
+        if self.outro.as_ref().is_some_and(|o| o.chars().count() > 60) {
+            return invalid("The text at the end is limited to 60 characters");
+        }
         if let Some(c) = &self.cuts {
             if c.len() > 400 || c.iter().any(|c| !c[0].is_finite() || !c[1].is_finite() || c[0] < 0.0 || c[1] <= c[0]) {
                 return invalid("The cut list is not valid");
@@ -300,6 +306,8 @@ pub struct ClipPatch {
     pub post: Option<String>,
     /// An empty list removes the sounds.
     pub sfx: Option<Vec<Sfx>>,
+    /// An empty text removes the line at the end.
+    pub outro: Option<String>,
 }
 
 impl ClipPatch {
@@ -321,6 +329,7 @@ impl ClipPatch {
         if let Some(v) = self.filters { c.filters = (!v.is_off()).then_some(v) }
         if let Some(v) = self.post { c.post = (!v.trim().is_empty()).then_some(v) }
         if let Some(v) = self.sfx { c.sfx = (!v.is_empty()).then_some(v) }
+        if let Some(v) = self.outro { c.outro = (!v.trim().is_empty()).then_some(v) }
     }
 }
 

@@ -73,6 +73,8 @@ const mockAi: AiService = {
   trackFaces: unavailable,
   guessCamera: unavailable,
   findCuts: unavailable,
+  findCliffhanger: unavailable,
+  makeParts: unavailable,
   thumbnail: async () => null,
 }
 

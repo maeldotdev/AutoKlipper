@@ -2,7 +2,7 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 
-use crate::ai::{ass, emoji, reframe, transcript};
+use crate::ai::{ass, cliffhanger, emoji, reframe, transcript};
 use crate::db::models::{Clip, Job};
 use crate::db::repo;
 use crate::error::{invalid, AppError, AppResult};
@@ -98,6 +98,36 @@ pub async fn thumbnail(app: AppHandle, state: State<'_, AppState>, project_id: S
         tracing::warn!("thumbnail will not show: {e}");
     }
     Ok(Some(out.display().to_string()))
+}
+
+/// Where a clip could stop to leave viewers wanting the second part. Nothing is changed here.
+#[tauri::command]
+pub fn find_cliffhanger(state: State<'_, AppState>, clip_id: String) -> AppResult<cliffhanger::Cut> {
+    let db = state.db()?;
+    let clip = repo::get_clip_pub(&db, &clip_id)?;
+    let Some((_, _, all)) = repo::get_transcript(&db, &clip.project_id)? else {
+        return invalid("This video has no transcript yet, so there is nothing to judge the story by.");
+    };
+    match cliffhanger::find(&all, clip.start_sec, clip.end_sec) {
+        Some(cut) => Ok(cut),
+        None => invalid(format!("Two parts need a clip of at least {} seconds.", cliffhanger::MIN_LEN)),
+    }
+}
+
+/// Add Part 1 and Part 2 of a clip. `cut` and `resume` are source seconds; the original stays.
+#[tauri::command]
+pub fn make_parts(state: State<'_, AppState>, clip_id: String, cut: f64, resume: f64) -> AppResult<Vec<Clip>> {
+    let db = state.db()?;
+    let clip = repo::get_clip_pub(&db, &clip_id)?;
+    let fits = cut.is_finite() && resume.is_finite() && cut >= clip.start_sec + 3.0 && cut <= clip.end_sec - 3.0 && resume >= clip.start_sec && resume <= cut;
+    if !fits {
+        return invalid("Each part needs at least 3 seconds. Move the playhead further from the start or the end.");
+    }
+    let [one, two] = cliffhanger::parts(&clip, cliffhanger::Cut { cut, resume }, &chrono::Utc::now().to_rfc3339());
+    // Newest first in lists, so Part 1 is stored last and shows first.
+    let made = vec![two, one];
+    repo::insert_clips(&db, &made)?;
+    Ok(made)
 }
 
 /// Pauses and filler words that could be removed from a clip. Nothing is changed here.
@@ -203,7 +233,8 @@ fn prepare(state: &AppState, db: &rusqlite::Connection, tools: &Tools, request: 
     let mut ass_style = None;
     let hook = clip.hook.as_deref().filter(|h| !h.trim().is_empty());
     let burn = request.burn_captions && !words.is_empty();
-    if burn || hook.is_some() {
+    let outro = clip.outro.as_deref().filter(|o| !o.trim().is_empty());
+    if burn || hook.is_some() || outro.is_some() {
         let mut style = request.style.clone().unwrap_or_default();
         // In the gaming layout captions sit where the game and the camera meet.
         if let Some(s) = clip.split.filter(|_| clip.aspect == "9:16") {
@@ -220,6 +251,9 @@ fn prepare(state: &AppState, db: &rusqlite::Connection, tools: &Tools, request: 
         let mut text = ass::build(if burn { &words } else { &[] }, &style, w, h);
         if let Some(hook) = hook {
             ass::add_hook(&mut text, hook, clip.layout.and_then(|l| l.hook), w, h, kept);
+        }
+        if let Some(outro) = outro {
+            ass::add_outro(&mut text, outro, w, h, kept);
         }
         std::fs::write(cwd.join(&name), text)?;
         temp_files.push(cwd.join(&name));
