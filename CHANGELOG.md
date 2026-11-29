@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 - Emojis in captions and hook titles now export in full colour, with an emoji button in the editor. An emoji does not bounce or fade with its word. Country flags are not available on Windows.
 - Save thumbnail: the clip editor can save the paused moment as a JPG, with the hook title and without captions.
 
