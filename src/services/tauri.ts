@@ -24,6 +24,7 @@ export const tauriMedia: MediaService = {
   ffmpegStatus: () => invoke<FfmpegStatus>('ffmpeg_status'),
   probe: (path) => invoke<MediaInfo>('probe_media', { path }),
   exportClips: (request) => invoke<string[]>('export_clips', { request }),
+  saveThumbnail: (request) => invoke<string>('save_thumbnail', { request }),
   cancelJob: (id) => invoke<boolean>('cancel_job', { id }),
   reveal: (path) => invoke('reveal_path', { path }),
   ytdlpStatus: () => invoke<ToolStatus>('ytdlp_status'),

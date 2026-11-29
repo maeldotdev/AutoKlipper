@@ -1,4 +1,4 @@
-import { ArrowUpDown, Download, Film, Scissors, Upload, UserRound } from 'lucide-react'
+import { ArrowUpDown, Download, Film, ImageDown, Scissors, Upload, UserRound } from 'lucide-react'
 import { StopJob } from '@/components/StopJob'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
@@ -22,12 +22,13 @@ import { fmtDuration } from '@/lib/utils'
 import { useCaptions } from '@/stores/captions'
 import { useAi } from '@/stores/ai'
 import { usePlayhead } from '@/stores/playhead'
-import { useLibrary } from '@/stores/library'
+import { clipEmojis, useLibrary } from '@/stores/library'
 import { useSettings } from '@/stores/settings'
 import { toast } from '@/stores/ui'
 import { BUILT_IN_PRESETS } from '@/theme/captionPresets'
 import type { AspectRatio, Filters, Split, TextLayout, TextPlace } from '@/types'
 import { CameraBox } from '@/components/editor/SplitLayout'
+import { EmojiButton } from '@/components/editor/EmojiButton'
 import { FilterPanel } from '@/components/editor/FilterPanel'
 import { PostPanel } from '@/components/editor/PostPanel'
 import { SoundPanel } from '@/components/editor/SoundPanel'
@@ -218,6 +219,23 @@ function Editor({ clipId, projectDuration }: { clipId: string; projectDuration: 
     if (IS_MOCK_BACKEND) toast({ kind: 'info', title: 'Simulated export started', body: 'No file is written in the browser preview.' })
   }
 
+  const [saving, setSaving] = useState(false)
+  const saveThumbnail = async () => {
+    const at = usePlayhead.getState().time
+    const edits = { cropX, zoom, hook: hook.trim(), layout, filters, ...(split ? { split } : {}) }
+    setSaving(true)
+    try {
+      updateClip(clip.id, edits)
+      const emojis = await clipEmojis([{ ...clip, ...edits }])
+      const path = await api.media.saveThumbnail({ clipId: clip.id, at, outDir: folder, style, emojis })
+      toast({ kind: 'success', title: 'Thumbnail saved', body: path })
+    } catch (e) {
+      toast({ kind: 'error', title: 'Could not save the thumbnail', body: String(e) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const trackFaces = async () => {
     setTracking(true)
     try {
@@ -309,6 +327,9 @@ function Editor({ clipId, projectDuration }: { clipId: string; projectDuration: 
           <input ref={fileRef} type="file" accept="video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) load(f); e.target.value = '' }} />
           {testVideo && !realSrc ? <Button variant="ghost" onClick={clear}>Remove video</Button> : null}
           {realSrc ? null : <Button onClick={() => fileRef.current?.click()}><Upload size={15} />{testVideo ? 'Change video' : IS_MOCK_BACKEND ? 'Load test video' : 'Preview over a video'}</Button>}
+          <Button loading={saving} disabled={IS_MOCK_BACKEND || !sourcePath} onClick={() => void saveThumbnail()} title="Saves the paused moment as a JPG, with the hook title and without captions">
+            {saving ? null : <ImageDown size={15} />}Save thumbnail
+          </Button>
           <Button variant="primary" onClick={doExport}><Download size={15} />Export</Button>
         </div>
       </div>
@@ -360,7 +381,12 @@ function Editor({ clipId, projectDuration }: { clipId: string; projectDuration: 
                     <span className="text-body font-medium">Hook title</span>
                     <Switch label="Hook title" checked={!!hook} onChange={(on) => { const next = on ? clip.title.slice(0, 120) : ''; setHook(next); updateClip(clip.id, { hook: next }) }} />
                   </div>
-                  {hook ? <Input aria-label="Hook title text" maxLength={120} value={hook} onChange={(e) => setHook(e.target.value)} onBlur={() => updateClip(clip.id, { hook: hook.trim() })} /> : <p className="text-meta text-t3">A headline at the top of the video.</p>}
+                  {hook ? (
+                    <div className="flex gap-1">
+                      <Input aria-label="Hook title text" maxLength={120} value={hook} onChange={(e) => setHook(e.target.value)} onBlur={() => updateClip(clip.id, { hook: hook.trim() })} className="min-w-0 flex-1" />
+                      <EmojiButton label="Add an emoji to the title" onPick={(e) => { const next = `${hook} ${e}`; if (next.length > 120) return; setHook(next); updateClip(clip.id, { hook: next }) }} />
+                    </div>
+                  ) : <p className="text-meta text-t3">A headline at the top of the video.</p>}
                 </div>
                 <div className="flex flex-col gap-3 border-b border-line px-4 py-3">
                   <p className="text-body font-medium">Text on the video</p>

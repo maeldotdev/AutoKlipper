@@ -82,6 +82,20 @@ export interface ExportRequest {
   burnCaptions: boolean
   writeSrt: boolean
   style: CaptionStyle | null
+  /** Colour pictures of the emojis in the burned-in text. */
+  emojis: EmojiImage[]
+}
+export interface EmojiImage {
+  text: string
+  png: number[]
+}
+export interface ThumbnailRequest {
+  clipId: string
+  /** Seconds from the start of the clip. */
+  at: number
+  outDir: string | null
+  style: CaptionStyle | null
+  emojis: EmojiImage[]
 }
 export interface ToolStatus {
   found: boolean
@@ -126,6 +140,8 @@ export interface MediaService {
   ffmpegStatus(): Promise<FfmpegStatus | null>
   probe(path: string): Promise<MediaInfo>
   exportClips(req: ExportRequest): Promise<string[]>
+  /** Saves one frame of a clip as a JPG and gives back where it is. */
+  saveThumbnail(req: ThumbnailRequest): Promise<string>
   cancelJob(id: string): Promise<boolean>
   reveal(path: string): Promise<void>
   ytdlpStatus(): Promise<ToolStatus | null>

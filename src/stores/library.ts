@@ -1,3 +1,4 @@
+import { emojiImages } from '@/lib/emoji'
 import { create } from 'zustand'
 import { IS_MOCK_BACKEND, api, type ClipPatch } from '@/services'
 import { useSettings } from '@/stores/settings'
@@ -427,12 +428,14 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
     if (!IS_MOCK_BACKEND) {
       // Real render in the backend. Progress and results come back as job events.
       const s = useSettings.getState()
-      api.media
-        .exportClips({
-          // Captions are on by default; the backend leaves clips with captions switched off alone.
-          clipIds: ids, resolution: 1080, fps: 30, burnCaptions: true, writeSrt: false, style: useCaptions.getState().style, ...opts,
-          quality: s.quality, device: s.device, outDir: s.exportFolder, concurrency: s.concurrency,
-        })
+      clipEmojis(get().clips.filter((c) => ids.includes(c.id)))
+        .then((emojis) =>
+          api.media.exportClips({
+            // Captions are on by default; the backend leaves clips with captions switched off alone.
+            clipIds: ids, resolution: 1080, fps: 30, burnCaptions: true, writeSrt: false, style: useCaptions.getState().style, ...opts,
+            quality: s.quality, device: s.device, outDir: s.exportFolder, concurrency: s.concurrency, emojis,
+          }),
+        )
         .then(() => toast({ kind: 'info', title: `Export started for ${ids.length} clip${ids.length === 1 ? '' : 's'}`, body: 'Follow progress in History.' }))
         .catch((e) => toast({ kind: 'error', title: 'Could not start the export', body: typeof e === 'string' ? e : e instanceof Error ? e.message : 'Unknown error' }))
       return
@@ -452,6 +455,16 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
     })
   },
 }))
+
+/** Pictures for every emoji these clips could show: their hook titles and their videos' words. */
+export async function clipEmojis(clips: Clip[]) {
+  const texts = clips.map((c) => c.hook ?? '')
+  for (const projectId of new Set(clips.map((c) => c.projectId))) {
+    const doc = await api.ai.getTranscript(projectId)
+    for (const segment of doc?.segments ?? []) for (const word of segment.words) texts.push(word.text)
+  }
+  return emojiImages(texts)
+}
 
 function tick(id: string, seconds = 8, onDone?: () => void, quiet = false) {
   if (timers.has(id)) return

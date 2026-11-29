@@ -78,6 +78,7 @@ pub fn run() {
             media_commands::thumbnail,
             media_commands::find_cuts,
             media_commands::export_clips,
+            media_commands::save_thumbnail,
             media_commands::cancel_job,
             media_commands::reveal_path,
             media_commands::audio_peaks,

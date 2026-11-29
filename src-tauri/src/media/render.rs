@@ -45,6 +45,8 @@ pub struct RenderOptions {
     pub sounds: Vec<(std::path::PathBuf, f64, f64)>,
     /// Only matters with sound effects: a silent video needs an empty track under them.
     pub has_audio: bool,
+    /// Overlays that put colour emojis over the captions, as made by `ai::emoji::apply`.
+    pub emoji_chain: String,
 }
 
 /// The longest any one effect plays.
@@ -165,6 +167,16 @@ fn voice_filters(f: &Filters) -> Option<&'static str> {
     f.voice.then_some("highpass=f=90,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000")
 }
 
+/// The same render, but writing one picture `offset` seconds into the finished clip.
+pub fn still_args(mut args: Vec<String>, offset: f64, output: &Path) -> Vec<String> {
+    if let Some(i) = args.iter().position(|a| a == "-c:v") {
+        args.truncate(i);
+    }
+    args.extend(["-ss".into(), format!("{offset:.3}"), "-an".into(), "-frames:v".into(), "1".into(), "-q:v".into(), "2".into()]);
+    args.push(output.display().to_string());
+    args
+}
+
 /// `captions` is the file name of an ASS file in the working folder, drawn after scaling.
 pub fn build_args(input: &Path, start: f64, duration: f64, output: &Path, aspect: &str, o: &RenderOptions, captions: Option<&str>) -> AppResult<Vec<String>> {
     o.validate()?;
@@ -204,7 +216,7 @@ pub fn build_args(input: &Path, start: f64, duration: f64, output: &Path, aspect
         if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
             return invalid("Unsafe caption file name.");
         }
-        graph.push_str(&format!(",ass={name}"));
+        graph.push_str(&format!(",ass={name}{}", o.emoji_chain));
     }
     if o.sounds.is_empty() {
         a.extend(["-vf".into(), graph]);
@@ -266,7 +278,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn opts() -> RenderOptions {
-        RenderOptions { resolution: 1080, fps: 30, quality: Quality::Balanced, encoder: Encoder::X264, crop_x: 50.0, zoom: 1.0, x_expr: None, split: None, cuts: Vec::new(), filters: Filters::default(), sounds: Vec::new(), has_audio: true }
+        RenderOptions { resolution: 1080, fps: 30, quality: Quality::Balanced, encoder: Encoder::X264, crop_x: 50.0, zoom: 1.0, x_expr: None, split: None, cuts: Vec::new(), filters: Filters::default(), sounds: Vec::new(), has_audio: true, emoji_chain: String::new() }
     }
 
     #[test]
@@ -529,6 +541,31 @@ mod tests {
         let args = build_args(&bad, 0.0, 2.0, &dir.join("o.mp4"), "9:16", &opts(), None).unwrap();
         let e = run(&tools.ffmpeg, &args, 2.0, &Running::default(), |_| {}).unwrap_err();
         assert!(e.starts_with("FFmpeg failed"), "{e}");
+    }
+
+    #[test]
+    fn real_ffmpeg_saves_one_picture_from_inside_a_clip() {
+        let Some(tools) = ff::locate(None) else { return };
+        let dir = std::env::temp_dir().join(format!("clipit-still-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.mp4");
+        assert!(ff::command(&tools.ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30", "-t", "4", "-pix_fmt", "yuv420p"])
+            .arg(&src)
+            .status()
+            .unwrap()
+            .success());
+        for cuts in [vec![], vec![[0.5, 1.0]]] {
+            let mut o = opts();
+            o.resolution = 720;
+            o.cuts = cuts;
+            let out = dir.join(format!("thumb-{}.jpg", o.cuts.len()));
+            let args = still_args(build_args(&src, 0.0, 3.0, &out, "9:16", &o, None).unwrap(), 1.5, &out);
+            run(&tools.ffmpeg, &args, 3.0, &Running::default(), |_| {}).unwrap();
+            let info = crate::media::probe::probe(&tools, &out).unwrap();
+            assert_eq!((info.width, info.height), (720, 1280));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Burned-in captions must change the picture where the text is, and nowhere else need it.

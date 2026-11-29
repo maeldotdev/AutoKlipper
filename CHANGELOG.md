@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Emojis in captions and hook titles now export in full colour, with an emoji button in the editor. An emoji does not bounce or fade with its word. Country flags are not available on Windows.
+- Save thumbnail: the clip editor can save the paused moment as a JPG, with the hook title and without captions.
+
 ## 0.6.0
 - Local AI now needs Python 3.11 to 3.13. This drops old package versions with known security problems. If your local AI was set up with Python 3.9 or 3.10, install a newer Python and run Set up local AI again.
 

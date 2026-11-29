@@ -45,7 +45,7 @@ impl Default for Style {
 }
 
 /// Fixed mapping: the style value never reaches the file as a font name.
-fn font_name(key: &str) -> &'static str {
+pub(crate) fn font_name(key: &str) -> &'static str {
     match key {
         "geist-mono" => "Consolas",
         "serif" => "Georgia",
@@ -61,7 +61,7 @@ fn ass_color(hex: &str, opacity: f64) -> String {
     format!("&H{a:02X}{}{}{}", &h[4..6], &h[2..4], &h[0..2]).to_uppercase()
 }
 
-fn time(sec: f64) -> String {
+pub(crate) fn time(sec: f64) -> String {
     let cs = (sec.max(0.0) * 100.0).round() as u64;
     format!("{}:{:02}:{:02}.{:02}", cs / 360_000, cs % 360_000 / 6000, cs % 6000 / 100, cs % 100)
 }

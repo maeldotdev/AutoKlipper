@@ -1,6 +1,7 @@
 import { IS_MOCK_BACKEND } from '@/services'
 import { Merge, Minus, Plus, Redo2, Scissors, Trash2, Undo2 } from 'lucide-react'
 import { useState } from 'react'
+import { EmojiButton } from '@/components/editor/EmojiButton'
 import { Button } from '@/components/ui/Button'
 import { Chip } from '@/components/ui/Controls'
 import { Input } from '@/components/ui/Input'
@@ -116,6 +117,7 @@ export function SegmentEditor({ selected, onSelect }: { selected: { segId: strin
                     Word
                     <Input value={word.text} onChange={(e) => editWord(seg.id, word.id, { text: e.target.value })} className="w-36" aria-label="Word text" />
                   </label>
+                  <EmojiButton label="Add an emoji after this word" onPick={(e) => editWord(seg.id, word.id, { text: `${word.text} ${e}` })} />
                   <label className="flex flex-col gap-1 text-meta text-t3">
                     Start (s)
                     <Input type="number" step="0.05" min={0} value={word.start} onChange={(e) => editWord(seg.id, word.id, { start: Math.max(0, +e.target.value) })} className="w-24 font-mono" aria-label="Word start" />

@@ -49,6 +49,7 @@ const mockMedia: MediaService = {
   ffmpegStatus: async () => null,
   probe: unavailable,
   exportClips: unavailable,
+  saveThumbnail: unavailable,
   cancelJob: async () => false,
   reveal: noop,
   ytdlpStatus: async () => null,

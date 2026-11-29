@@ -2,8 +2,8 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 
-use crate::ai::{ass, reframe, transcript};
-use crate::db::models::Job;
+use crate::ai::{ass, emoji, reframe, transcript};
+use crate::db::models::{Clip, Job};
 use crate::db::repo;
 use crate::error::{invalid, AppError, AppResult};
 use crate::media::cuts;
@@ -130,6 +130,9 @@ pub struct ExportRequest {
     pub write_srt: bool,
     #[serde(default)]
     pub style: Option<ass::Style>,
+    /// Colour pictures of the emojis used in the text.
+    #[serde(default)]
+    pub emojis: Vec<emoji::Image>,
 }
 
 fn safe_name(title: &str) -> String {
@@ -150,8 +153,177 @@ pub fn output_name(title: &str, aspect: &str, clip_id: &str) -> String {
     format!("{}-{}-{}.mp4", safe_name(title), aspect.replace(':', "x"), id)
 }
 
+/// Everything needed to render one clip.
+struct Prepared {
+    clip: Clip,
+    source_title: String,
+    args: Vec<String>,
+    /// Length of the finished clip.
+    kept: f64,
+    cuts: Vec<[f64; 2]>,
+    out: PathBuf,
+    cwd: PathBuf,
+    temp_files: Vec<PathBuf>,
+    srt: Option<(PathBuf, String)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare(state: &AppState, db: &rusqlite::Connection, tools: &Tools, request: &ExportRequest, opts: &RenderOptions, out_dir: &Path, id: &str) -> AppResult<Prepared> {
+    let clip = repo::get_clip_pub(db, id)?;
+    let project = repo::get_project(db, &clip.project_id)?;
+    let Some(src) = project.source_path.as_deref().filter(|s| !s.is_empty()) else {
+        return invalid(format!("\"{}\" has no source video on this PC. Import a local video in Auto Clipper to export real files.", clip.title));
+    };
+    if !Path::new(src).is_file() {
+        return Err(AppError::NotFound(format!("the source video for \"{}\" ({src}). It may have been moved or deleted", clip.title)));
+    }
+    if project.duration > 0.0 && clip.start_sec >= project.duration - 0.1 {
+        return invalid(format!("\"{}\" starts after the end of its source video.", clip.title));
+    }
+    let dur = clip.end_sec - clip.start_sec;
+    let rel = cuts::relative(clip.cuts.as_deref().unwrap_or_default(), clip.start_sec, clip.end_sec);
+    let kept = cuts::remap(&rel, dur);
+    if kept < 0.5 {
+        return invalid(format!("Nearly all of \"{}\" is cut out. Restore some of it first.", clip.title));
+    }
+    let out = out_dir.join(output_name(&clip.title, &clip.aspect, &clip.id));
+    // Captions the user switched off for a clip stay off, whatever the batch setting.
+    let wants = (request.burn_captions || request.write_srt) && clip.captions != "none";
+    let words = if wants {
+        let Some((_, _, all)) = repo::get_transcript(db, &project.id)? else {
+            return invalid(format!("\"{}\" has captions on but its video has no transcript. Transcribe it first, or turn captions off for the export.", clip.title));
+        };
+        cuts::apply_words(&transcript::slice(&all, clip.start_sec, clip.end_sec), &rel)
+    } else {
+        Vec::new()
+    };
+    let cwd = state.paths.temp.clone();
+    let mut temp_files = Vec::new();
+    let mut ass_name = None;
+    let mut ass_style = None;
+    let hook = clip.hook.as_deref().filter(|h| !h.trim().is_empty());
+    let burn = request.burn_captions && !words.is_empty();
+    if burn || hook.is_some() {
+        let mut style = request.style.clone().unwrap_or_default();
+        // In the gaming layout captions sit where the game and the camera meet.
+        if let Some(s) = clip.split.filter(|_| clip.aspect == "9:16") {
+            style.pos_y = s.seam();
+        }
+        // Text the user dragged or resized on this clip wins over the style.
+        if let Some(t) = clip.layout.and_then(|l| l.cap) {
+            style.pos_x = Some(t.x);
+            style.pos_y = t.y;
+            style.size *= t.scale;
+        }
+        let (w, h) = render::target_size(&clip.aspect, opts.resolution)?;
+        let name = format!("cap-{}.ass", uuid::Uuid::new_v4().simple());
+        let mut text = ass::build(if burn { &words } else { &[] }, &style, w, h);
+        if let Some(hook) = hook {
+            ass::add_hook(&mut text, hook, clip.layout.and_then(|l| l.hook), w, h, kept);
+        }
+        std::fs::write(cwd.join(&name), text)?;
+        temp_files.push(cwd.join(&name));
+        ass_name = Some(name);
+        ass_style = Some((style, w, h));
+    }
+    let srt = (request.write_srt && !words.is_empty()).then(|| (out.with_extension("srt"), transcript::to_srt(&words)));
+    // Each clip carries its own framing; a face path makes the crop move.
+    let mut framed = opts.clone();
+    framed.crop_x = clip.crop_x;
+    framed.zoom = clip.zoom;
+    framed.split = clip.split;
+    framed.filters = clip.filters.clone().unwrap_or_default();
+    // The face path is in source seconds: move it onto the shortened timeline too.
+    let track: Option<Vec<[f64; 2]>> = clip.track.as_ref().map(|t| t.iter().map(|p| [clip.start_sec + cuts::remap(&rel, p[0] - clip.start_sec), p[1]]).collect());
+    framed.cuts = rel.clone();
+    // Effects inside the clip whose file is still there, moved onto the shortened timeline.
+    framed.sounds = clip
+        .sfx
+        .iter()
+        .flatten()
+        .filter(|s| s.at >= clip.start_sec && s.at < clip.end_sec)
+        .map(|s| (state.paths.sounds.join(&s.file), cuts::remap(&rel, s.at - clip.start_sec), s.volume))
+        .filter(|(f, _, _)| f.is_file())
+        .collect();
+    if !framed.sounds.is_empty() {
+        framed.has_audio = probe::probe(&tools, Path::new(src))?.has_audio;
+    }
+    if let Some(path) = track.as_deref().filter(|t| !t.is_empty()) {
+        let info = probe::probe(&tools, Path::new(src))?;
+        let (w, h) = render::target_size(&clip.aspect, opts.resolution)?;
+        framed.x_expr = reframe::expression(path, clip.start_sec, info.width, info.height, w as f64 / h as f64, clip.zoom);
+    }
+    // Emojis are swapped for colour pictures laid over the finished text.
+    if let (Some(name), Some((style, w, h))) = (&ass_name, &ass_style) {
+        let path = cwd.join(name);
+        let (text, chain, files) = emoji::apply(&tools.ffmpeg, &cwd, std::fs::read_to_string(&path)?, &request.emojis, style, *w, *h)?;
+        std::fs::write(&path, text)?;
+        framed.emoji_chain = chain;
+        temp_files.extend(files);
+    }
+    let args = render::build_args(Path::new(src), clip.start_sec, dur, &out, &clip.aspect, &framed, ass_name.as_deref())?;
+    Ok(Prepared { source_title: project.title.clone(), clip, args, kept, cuts: rel, out, cwd, temp_files, srt })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailRequest {
+    pub clip_id: String,
+    /// Seconds from the start of the clip, on the source video.
+    pub at: f64,
+    pub out_dir: Option<String>,
+    #[serde(default)]
+    pub style: Option<ass::Style>,
+    #[serde(default)]
+    pub emojis: Vec<emoji::Image>,
+}
+
+fn export_folder(state: &AppState, chosen: Option<&str>) -> AppResult<PathBuf> {
+    let out_dir: PathBuf = match chosen.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => state.paths.exports.clone(),
+    };
+    std::fs::create_dir_all(&out_dir).map_err(|e| AppError::Invalid(format!("Cannot use the export folder {}: {e}", out_dir.display())))?;
+    Ok(out_dir)
+}
+
+/// A name that is not taken yet: nothing the user already has is overwritten.
+fn free_path(path: PathBuf) -> PathBuf {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("thumbnail").to_string();
+    std::iter::once(path.clone())
+        .chain((2..).map(|n| path.with_file_name(format!("{stem}-{n}.jpg"))))
+        .find(|p| !p.exists())
+        .unwrap_or(path)
+}
+
+/// Save one frame of a clip as a JPG: same shape, filters and hook title as the export, without captions.
+#[tauri::command(async)]
+pub fn save_thumbnail(state: State<'_, AppState>, request: ThumbnailRequest) -> AppResult<String> {
+    let tools = tools(&state)?;
+    let out_dir = export_folder(&state, request.out_dir.as_deref())?;
+    let opts = RenderOptions { resolution: 1080, fps: 30, quality: Quality::High, encoder: Encoder::X264, crop_x: 50.0, zoom: 1.0, x_expr: None, split: None, cuts: Vec::new(), filters: Default::default(), sounds: Vec::new(), has_audio: true, emoji_chain: String::new() };
+    let like_export = ExportRequest {
+        clip_ids: Vec::new(), resolution: opts.resolution, fps: opts.fps, quality: opts.quality, device: "cpu".into(), out_dir: None,
+        concurrency: 1, burn_captions: false, write_srt: false, style: request.style, emojis: request.emojis,
+    };
+    let p = prepare(&state, &*state.db()?, &tools, &like_export, &opts, &out_dir, &request.clip_id)?;
+    // The playhead counts the parts that are cut out; the finished clip does not.
+    let offset = cuts::remap(&p.cuts, request.at.max(0.0)).min((p.kept - 0.1).max(0.0));
+    let out = free_path(p.out.with_extension("jpg"));
+    let args = render::still_args(p.args, offset, &out);
+    let made = render::run_in(Some(&p.cwd), &tools.ffmpeg, &args, p.kept, &render::Running::default(), |_| {});
+    for f in &p.temp_files {
+        let _ = std::fs::remove_file(f);
+    }
+    made.map_err(AppError::Invalid)?;
+    if !out.is_file() {
+        return invalid("No picture could be taken at this moment. Move the playhead and try again.");
+    }
+    Ok(out.display().to_string())
+}
+
 /// Queue real renders, one job per clip. Nothing is queued unless every clip is valid.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_clips(app: AppHandle, state: State<'_, AppState>, request: ExportRequest) -> AppResult<Vec<String>> {
     if request.clip_ids.is_empty() {
         return invalid("Choose at least one clip to export.");
@@ -168,116 +340,30 @@ pub fn export_clips(app: AppHandle, state: State<'_, AppState>, request: ExportR
     } else {
         Encoder::X264
     };
-    let opts = RenderOptions { resolution: request.resolution, fps: request.fps, quality: request.quality, encoder, crop_x: 50.0, zoom: 1.0, x_expr: None, split: None, cuts: Vec::new(), filters: Default::default(), sounds: Vec::new(), has_audio: true };
+    let opts = RenderOptions { resolution: request.resolution, fps: request.fps, quality: request.quality, encoder, crop_x: 50.0, zoom: 1.0, x_expr: None, split: None, cuts: Vec::new(), filters: Default::default(), sounds: Vec::new(), has_audio: true, emoji_chain: String::new() };
     opts.validate()?;
 
-    let out_dir: PathBuf = match request.out_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(d) => PathBuf::from(d),
-        None => state.paths.exports.clone(),
-    };
-    std::fs::create_dir_all(&out_dir).map_err(|e| AppError::Invalid(format!("Cannot use the export folder {}: {e}", out_dir.display())))?;
+    let out_dir = export_folder(&state, request.out_dir.as_deref())?;
 
     // Validate everything first so a bad clip cannot leave half a batch queued.
     let mut tasks = Vec::new();
     {
         let db = state.db()?;
         for id in &request.clip_ids {
-            let clip = repo::get_clip_pub(&db, id)?;
-            let project = repo::get_project(&db, &clip.project_id)?;
-            let Some(src) = project.source_path.as_deref().filter(|s| !s.is_empty()) else {
-                return invalid(format!("\"{}\" has no source video on this PC. Import a local video in Auto Clipper to export real files.", clip.title));
-            };
-            if !Path::new(src).is_file() {
-                return Err(AppError::NotFound(format!("the source video for \"{}\" ({src}). It may have been moved or deleted", clip.title)));
-            }
-            if project.duration > 0.0 && clip.start_sec >= project.duration - 0.1 {
-                return invalid(format!("\"{}\" starts after the end of its source video.", clip.title));
-            }
-            let dur = clip.end_sec - clip.start_sec;
-            let rel = cuts::relative(clip.cuts.as_deref().unwrap_or_default(), clip.start_sec, clip.end_sec);
-            let kept = cuts::remap(&rel, dur);
-            if kept < 0.5 {
-                return invalid(format!("Nearly all of \"{}\" is cut out. Restore some of it first.", clip.title));
-            }
-            let out = out_dir.join(output_name(&clip.title, &clip.aspect, &clip.id));
-            // Captions the user switched off for a clip stay off, whatever the batch setting.
-            let wants = (request.burn_captions || request.write_srt) && clip.captions != "none";
-            let words = if wants {
-                let Some((_, _, all)) = repo::get_transcript(&db, &project.id)? else {
-                    return invalid(format!("\"{}\" has captions on but its video has no transcript. Transcribe it first, or turn captions off for the export.", clip.title));
-                };
-                cuts::apply_words(&transcript::slice(&all, clip.start_sec, clip.end_sec), &rel)
-            } else {
-                Vec::new()
-            };
-            let cwd = state.paths.temp.clone();
-            let mut temp_files = Vec::new();
-            let mut ass_name = None;
-            let hook = clip.hook.as_deref().filter(|h| !h.trim().is_empty());
-            let burn = request.burn_captions && !words.is_empty();
-            if burn || hook.is_some() {
-                let mut style = request.style.clone().unwrap_or_default();
-                // In the gaming layout captions sit where the game and the camera meet.
-                if let Some(s) = clip.split.filter(|_| clip.aspect == "9:16") {
-                    style.pos_y = s.seam();
-                }
-                // Text the user dragged or resized on this clip wins over the style.
-                if let Some(t) = clip.layout.and_then(|l| l.cap) {
-                    style.pos_x = Some(t.x);
-                    style.pos_y = t.y;
-                    style.size *= t.scale;
-                }
-                let (w, h) = render::target_size(&clip.aspect, opts.resolution)?;
-                let name = format!("cap-{}.ass", uuid::Uuid::new_v4().simple());
-                let mut text = ass::build(if burn { &words } else { &[] }, &style, w, h);
-                if let Some(hook) = hook {
-                    ass::add_hook(&mut text, hook, clip.layout.and_then(|l| l.hook), w, h, kept);
-                }
-                std::fs::write(cwd.join(&name), text)?;
-                temp_files.push(cwd.join(&name));
-                ass_name = Some(name);
-            }
-            let srt = (request.write_srt && !words.is_empty()).then(|| (out.with_extension("srt"), transcript::to_srt(&words)));
-            // Each clip carries its own framing; a face path makes the crop move.
-            let mut framed = opts.clone();
-            framed.crop_x = clip.crop_x;
-            framed.zoom = clip.zoom;
-            framed.split = clip.split;
-            framed.filters = clip.filters.clone().unwrap_or_default();
-            // The face path is in source seconds: move it onto the shortened timeline too.
-            let track: Option<Vec<[f64; 2]>> = clip.track.as_ref().map(|t| t.iter().map(|p| [clip.start_sec + cuts::remap(&rel, p[0] - clip.start_sec), p[1]]).collect());
-            framed.cuts = rel.clone();
-            // Effects inside the clip whose file is still there, moved onto the shortened timeline.
-            framed.sounds = clip
-                .sfx
-                .iter()
-                .flatten()
-                .filter(|s| s.at >= clip.start_sec && s.at < clip.end_sec)
-                .map(|s| (state.paths.sounds.join(&s.file), cuts::remap(&rel, s.at - clip.start_sec), s.volume))
-                .filter(|(f, _, _)| f.is_file())
-                .collect();
-            if !framed.sounds.is_empty() {
-                framed.has_audio = probe::probe(&tools, Path::new(src))?.has_audio;
-            }
-            if let Some(path) = track.as_deref().filter(|t| !t.is_empty()) {
-                let info = probe::probe(&tools, Path::new(src))?;
-                let (w, h) = render::target_size(&clip.aspect, opts.resolution)?;
-                framed.x_expr = reframe::expression(path, clip.start_sec, info.width, info.height, w as f64 / h as f64, clip.zoom);
-            }
-            let args = render::build_args(Path::new(src), clip.start_sec, dur, &out, &clip.aspect, &framed, ass_name.as_deref())?;
+            let p = prepare(&state, &db, &tools, &request, &opts, &out_dir, id)?;
             let job = Job {
                 id: uuid::Uuid::new_v4().to_string(),
-                title: format!("Export: {}", clip.title),
+                title: format!("Export: {}", p.clip.title),
                 kind: "export".into(),
                 status: "queued".into(),
                 progress: 0.0,
-                source: project.title.clone(),
+                source: p.source_title,
                 started_at: chrono::Utc::now().to_rfc3339(),
                 duration_sec: 0,
                 error: None,
                 simulated: false,
             };
-            tasks.push(Task { job, work: Work::Render { clip_id: clip.id.clone(), args, duration: kept, out_path: out, ffmpeg: tools.ffmpeg.clone(), cwd, temp_files, srt } });
+            tasks.push(Task { job, work: Work::Render { clip_id: p.clip.id.clone(), args: p.args, duration: p.kept, out_path: p.out, ffmpeg: tools.ffmpeg.clone(), cwd: p.cwd, temp_files: p.temp_files, srt: p.srt } });
         }
         for t in &tasks {
             repo::save_job(&db, &t.job)?;
