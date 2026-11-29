@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 - Cliffhanger parts: turn a clip into Part 1, which stops before the payoff, and Part 2. Use Make 2 parts in the editor, or switch it on in Auto Clipper. The cut is a guess from the words, so check it.
 - Text at the end: a line over the last seconds of a clip, such as "Follow for part 2".
 

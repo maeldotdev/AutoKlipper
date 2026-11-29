@@ -1,6 +1,6 @@
 [package]
 name = "clipit"
-version = "0.7.0"
+version = "0.8.0"
 description = "AutoKlipper - local-first AI video clipping studio"
 authors = ["maeldotdev"]
 license = "MIT"
